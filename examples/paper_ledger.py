@@ -293,8 +293,10 @@ class PaperLedger:
         expires_at = _finite(event.get("expires_at"))
         expired = bool(
             event_kind in ("entry", "entry_update")
-            and expires_at is not None
-            and now > expires_at
+            and (
+                (expires_at is not None and now > expires_at)
+                or event.get("expiry_reason") == "stale_entry"
+            )
         )
 
         with self._lock:
@@ -311,9 +313,26 @@ class PaperLedger:
                     ),
                 )
 
+            has_entry_qty = (
+                "entry_quantity" in event
+                and event["entry_quantity"] is not None
+            )
+            has_cum_exit = (
+                "cumulative_exit_quantity" in event
+                and event["cumulative_exit_quantity"] is not None
+            )
+            has_remaining = (
+                "remaining_quantity" in event
+                and event["remaining_quantity"] is not None
+            )
             raw_entry_qty = _non_neg_int(event.get("entry_quantity"))
             raw_cum_exit = _non_neg_int(event.get("cumulative_exit_quantity"))
             raw_remaining = _non_neg_int(event.get("remaining_quantity"))
+            qty_invalid = (
+                (has_entry_qty and raw_entry_qty is None)
+                or (has_cum_exit and raw_cum_exit is None)
+                or (has_remaining and raw_remaining is None)
+            )
 
             entry_qty = (
                 raw_entry_qty
@@ -330,7 +349,9 @@ class PaperLedger:
                 if raw_remaining is not None
                 else max(0, entry_qty - cum_exit)
             )
-            qty_conserved = remaining + cum_exit == entry_qty
+            qty_conserved = (not qty_invalid) and (
+                remaining + cum_exit == entry_qty
+            )
 
             is_closed = event_kind == "exit" or (
                 entry_qty > 0 and remaining == 0

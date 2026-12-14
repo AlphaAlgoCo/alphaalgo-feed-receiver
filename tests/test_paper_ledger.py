@@ -279,19 +279,32 @@ class TestMockReplayAndPaperLedger(unittest.TestCase):
         bad_occ["instrument"]["legs"][0]["strike"] = 9999.0
         bad_qty = build_mock_event("equity_entry", self.now, tag="badqty")
         bad_qty["remaining_quantity"] = 99
+        neg_qty = build_mock_event("equity_entry", self.now, tag="negqty")
+        neg_qty["remaining_quantity"] = -1
+        stale_reason = build_mock_event("equity_entry", self.now, tag="staler")
+        stale_reason["expires_at"] = None
+        stale_reason["expiry_reason"] = "stale_entry"
 
         ledger = PaperLedger(clock=lambda: self.now)
         ledger.apply_event(bad_occ, received_at=self.now)
         ledger.apply_event(bad_qty, received_at=self.now)
+        res_neg = ledger.apply_event(neg_qty, received_at=self.now)
+        res_stale = ledger.apply_event(stale_reason, received_at=self.now)
         by_ref = {p.trade_ref: p for p in ledger.positions()}
         self.assertFalse(by_ref["DEMO-IC-badocc"].occ_legs_valid)
         self.assertFalse(by_ref["DEMO-EQ-badqty"].quantity_conserved)
+        self.assertFalse(by_ref["DEMO-EQ-negqty"].quantity_conserved)
+        self.assertIn("quantity_conservation_mismatch", res_neg.note)
+        self.assertTrue(by_ref["DEMO-EQ-staler"].expired_at_receipt)
+        self.assertIn("expired_at_receipt", res_stale.note)
         stats = ledger.summary()
         self.assertEqual(stats["occ_mismatch_events"], 1)
-        self.assertEqual(stats["qty_mismatch_events"], 1)
+        self.assertEqual(stats["qty_mismatch_events"], 2)
+        self.assertEqual(stats["expired_entry_events"], 1)
         table = ledger.render_table()
         self.assertIn("OCC_MISMATCH", table)
         self.assertIn("QTY_MISMATCH", table)
+        self.assertIn("EXPIRED", table)
 
 
 if __name__ == "__main__":
