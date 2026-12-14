@@ -120,6 +120,22 @@ class TestMockReplayAndPaperLedger(unittest.TestCase):
             self.assertEqual(ibf.leg_count, 4)
             self.assertEqual(ibf.record_kind, "settlement_observation")
 
+            # 2-leg debit spread, 4-leg REV_IBF, and 4-leg IC closed cleanly.
+            pds = by_ref["DEMO-PDS-demo1"]
+            self.assertEqual(pds.status, "CLOSED")
+            self.assertEqual(pds.leg_count, 2)
+            self.assertEqual(pds.instrument_kind, "vertical_debit_spread")
+
+            rev_ibf = by_ref["DEMO-REVIBF-demo1"]
+            self.assertEqual(rev_ibf.status, "CLOSED")
+            self.assertEqual(rev_ibf.leg_count, 4)
+            self.assertEqual(rev_ibf.instrument_kind, "reverse_iron_butterfly")
+
+            ic = by_ref["DEMO-IC-demo1"]
+            self.assertEqual(ic.status, "CLOSED")
+            self.assertEqual(ic.leg_count, 4)
+            self.assertEqual(ic.instrument_kind, "iron_condor")
+
             # Out-of-order trade kept rev 3 and ignored late rev 2.
             ooo = by_ref["DEMO-EQ-demo1-ooo"]
             self.assertEqual(ooo.last_revision, 3)
@@ -207,7 +223,7 @@ class TestMockReplayAndPaperLedger(unittest.TestCase):
         self.assertTrue(skill_doc.startswith("---\nname: "))
 
         blocks = re.findall(r"```json\n(.*?)\n```", schema_doc, flags=re.S)
-        self.assertEqual(len(blocks), 3)
+        self.assertEqual(len(blocks), 6)
 
         ledger = PaperLedger(clock=lambda: self.now)
         rec = WebhookReceiver(
@@ -230,9 +246,16 @@ class TestMockReplayAndPaperLedger(unittest.TestCase):
                 self.assertTrue(res["accepted"])
             self.assertEqual(
                 kinds_seen,
-                {"single_option", "vertical_credit_spread", "iron_butterfly"},
+                {
+                    "single_option",
+                    "vertical_credit_spread",
+                    "vertical_debit_spread",
+                    "iron_butterfly",
+                    "reverse_iron_butterfly",
+                    "iron_condor",
+                },
             )
-            self.assertEqual(len(ledger.positions()), 3)
+            self.assertEqual(len(ledger.positions()), 6)
         finally:
             rec.close()
 

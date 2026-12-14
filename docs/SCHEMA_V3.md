@@ -71,10 +71,10 @@ All numeric prices/quantities are standard JSON numbers (`NaN` and `Infinity` ar
 
 | Field | Type | Description |
 | :--- | :--- | :--- |
-| `strategy_id` | `str` | Canonical strategy identifier (e.g., `"S608"`, `"S623"`, `"S650"`, `"S651"`, `"S660"`, `"S661"`, `"S662"`) |
-| `sub_strategy` | `str \| null` | Strategy structure tag when applicable: `"CCS"`, `"CPS"`, `"IBF"`, or `null` |
+| `strategy_id` | `str` | Canonical strategy identifier (e.g., `"S608"`, `"S623"`, `"S650"`, `"S651"`, `"S662"`, `"S670"`, `"S680"`, `"S685"`, `"S695"`) |
+| `sub_strategy` | `str \| null` | Strategy structure tag when applicable: `"CCS"`, `"CPS"`, `"PDS"`, `"CDS"`, `"IBF"`, `"REV_IBF"`, `"IC"`, or `null` |
 | `ticker` | `str` | Underlying symbol (e.g., `"SPX"`, `"SPY"`, `"NVDA"`) |
-| `option_symbol` | `str \| null` | OCC option symbol **only when `instrument.kind == "single_option"`**. Explicitly `null` for multi-leg instruments (`vertical_credit_spread`, `iron_butterfly`) so consumers never misread one leg as a standalone contract. |
+| `option_symbol` | `str \| null` | OCC option symbol **only when `instrument.kind == "single_option"`**. Explicitly `null` for all 2-leg and 4-leg instruments so consumers never misread one leg as a standalone contract. |
 | `instrument` | `object` | Structured Descriptor v1 (see Section 3). **Always inspect `instrument.legs[]`.** |
 
 ### Quantities, Relative Scale & Prices
@@ -125,7 +125,10 @@ Every event includes `instrument` with `descriptor_version: 1`, `kind`, `complet
 | :--- | :--- | :--- | :--- | :--- |
 | `single_option` | *(omitted)* | `"contracts"` | 1 leg: `single` | Long debit entry / sell-to-close credit |
 | `vertical_credit_spread` | `"CCS"` or `"CPS"` | `"spreads"` | 2 legs: `short`, `long` | `entry_price`: positive net credit/share; `exit_fill_price`: positive net debit/share |
+| `vertical_debit_spread` | `"PDS"` or `"CDS"` | `"spreads"` | 2 legs: `long`, `short` | `entry_price`: positive net debit/share; `exit_fill_price`: positive net credit/share |
 | `iron_butterfly` | `"IBF"` | `"spreads"` | 4 legs: `short_call`, `long_call`, `short_put`, `long_put` | `entry_price`: positive net credit/share; `exit_fill_price`: positive net debit/share; includes `center_strike` & `spread_width_points` |
+| `reverse_iron_butterfly` | `"REV_IBF"` | `"spreads"` | 4 legs: `long_call`, `short_call`, `long_put`, `short_put` | `entry_price`: positive net debit/share; `exit_fill_price`: positive net credit/share; includes `center_strike` & `spread_width_points` |
+| `iron_condor` | `"IC"` | `"spreads"` | 4 legs: `short_call`, `long_call`, `short_put`, `long_put` | `entry_price`: positive net credit/share; `exit_fill_price`: positive net debit/share; includes `spread_width_points` & all 4 leg strike fields |
 
 ### Uniform Leg Object (`instrument["legs"][i]`)
 
@@ -344,6 +347,244 @@ If source metadata fails any structural invariant, the publisher sets `instrumen
         "expiration": "2026-11-23",
         "right": "P",
         "strike": 5985.0,
+        "ratio": 1,
+        "entry_side": "buy_to_open",
+        "exit_side": "sell_to_close"
+      }
+    ]
+  }
+}
+```
+
+### 4.4 Two-Leg Vertical Debit Spread (`vertical_debit_spread`)
+
+```json
+{
+  "schema_version": 3,
+  "event_id": "aa3-example-spx-pds-001",
+  "trade_ref": "DEMO-PDS-001",
+  "trade_revision": 1,
+  "event_kind": "entry",
+  "record_kind": "fill",
+  "strategy_id": "S680",
+  "sub_strategy": "PDS",
+  "ticker": "SPX",
+  "option_symbol": null,
+  "position_scale_x": 1.0,
+  "entry_quantity": 1,
+  "exit_fill_quantity": 0,
+  "cumulative_exit_quantity": 0,
+  "remaining_quantity": 1,
+  "entry_price": 4.5,
+  "exit_fill_price": null,
+  "fill_time_verified": true,
+  "requires_position_reconciliation": false,
+  "instrument": {
+    "descriptor_version": 1,
+    "kind": "vertical_debit_spread",
+    "structure": "PDS",
+    "complete": true,
+    "incomplete_reason": null,
+    "quantity_unit": "spreads",
+    "spread_width_points": 15.0,
+    "contract_multiplier": 100,
+    "entry_price_basis": "positive_net_debit_per_share",
+    "exit_price_basis": "positive_net_credit_per_share",
+    "return_basis": "original_entry_net_debit",
+    "legs": [
+      {
+        "role": "long",
+        "option_symbol": "SPXW261123P06000000",
+        "root": "SPXW",
+        "expiration": "2026-11-23",
+        "right": "P",
+        "strike": 6000.0,
+        "ratio": 1,
+        "entry_side": "buy_to_open",
+        "exit_side": "sell_to_close"
+      },
+      {
+        "role": "short",
+        "option_symbol": "SPXW261123P05985000",
+        "root": "SPXW",
+        "expiration": "2026-11-23",
+        "right": "P",
+        "strike": 5985.0,
+        "ratio": 1,
+        "entry_side": "sell_to_open",
+        "exit_side": "buy_to_close"
+      }
+    ]
+  }
+}
+```
+
+### 4.5 Four-Leg Reverse Iron Butterfly (`reverse_iron_butterfly`)
+
+```json
+{
+  "schema_version": 3,
+  "event_id": "aa3-example-spx-revibf-001",
+  "trade_ref": "DEMO-REVIBF-001",
+  "trade_revision": 1,
+  "event_kind": "entry",
+  "record_kind": "fill",
+  "strategy_id": "S680",
+  "sub_strategy": "REV_IBF",
+  "ticker": "SPX",
+  "option_symbol": null,
+  "position_scale_x": 1.0,
+  "entry_quantity": 1,
+  "exit_fill_quantity": 0,
+  "cumulative_exit_quantity": 0,
+  "remaining_quantity": 1,
+  "entry_price": 8.2,
+  "exit_fill_price": null,
+  "fill_time_verified": true,
+  "requires_position_reconciliation": false,
+  "instrument": {
+    "descriptor_version": 1,
+    "kind": "reverse_iron_butterfly",
+    "structure": "REV_IBF",
+    "complete": true,
+    "incomplete_reason": null,
+    "quantity_unit": "spreads",
+    "center_strike": 6000.0,
+    "spread_width_points": 15.0,
+    "contract_multiplier": 100,
+    "entry_price_basis": "positive_net_debit_per_share",
+    "exit_price_basis": "positive_net_credit_per_share",
+    "return_basis": "original_entry_net_debit",
+    "legs": [
+      {
+        "role": "long_call",
+        "option_symbol": "SPXW261123C06000000",
+        "root": "SPXW",
+        "expiration": "2026-11-23",
+        "right": "C",
+        "strike": 6000.0,
+        "ratio": 1,
+        "entry_side": "buy_to_open",
+        "exit_side": "sell_to_close"
+      },
+      {
+        "role": "short_call",
+        "option_symbol": "SPXW261123C06015000",
+        "root": "SPXW",
+        "expiration": "2026-11-23",
+        "right": "C",
+        "strike": 6015.0,
+        "ratio": 1,
+        "entry_side": "sell_to_open",
+        "exit_side": "buy_to_close"
+      },
+      {
+        "role": "long_put",
+        "option_symbol": "SPXW261123P06000000",
+        "root": "SPXW",
+        "expiration": "2026-11-23",
+        "right": "P",
+        "strike": 6000.0,
+        "ratio": 1,
+        "entry_side": "buy_to_open",
+        "exit_side": "sell_to_close"
+      },
+      {
+        "role": "short_put",
+        "option_symbol": "SPXW261123P05985000",
+        "root": "SPXW",
+        "expiration": "2026-11-23",
+        "right": "P",
+        "strike": 5985.0,
+        "ratio": 1,
+        "entry_side": "sell_to_open",
+        "exit_side": "buy_to_close"
+      }
+    ]
+  }
+}
+```
+
+### 4.6 Four-Leg Iron Condor (`iron_condor`)
+
+```json
+{
+  "schema_version": 3,
+  "event_id": "aa3-example-spx-ic-001",
+  "trade_ref": "DEMO-IC-001",
+  "trade_revision": 1,
+  "event_kind": "entry",
+  "record_kind": "fill",
+  "strategy_id": "S695",
+  "sub_strategy": "IC",
+  "ticker": "SPX",
+  "option_symbol": null,
+  "position_scale_x": 1.0,
+  "entry_quantity": 1,
+  "exit_fill_quantity": 0,
+  "cumulative_exit_quantity": 0,
+  "remaining_quantity": 1,
+  "entry_price": 3.8,
+  "exit_fill_price": null,
+  "fill_time_verified": true,
+  "requires_position_reconciliation": false,
+  "instrument": {
+    "descriptor_version": 1,
+    "kind": "iron_condor",
+    "structure": "IC",
+    "complete": true,
+    "incomplete_reason": null,
+    "quantity_unit": "spreads",
+    "spread_width_points": 20.0,
+    "short_call_strike": 6035.0,
+    "long_call_strike": 6055.0,
+    "short_put_strike": 5965.0,
+    "long_put_strike": 5945.0,
+    "contract_multiplier": 100,
+    "entry_price_basis": "positive_net_credit_per_share",
+    "exit_price_basis": "positive_net_debit_per_share",
+    "return_basis": "original_entry_net_credit",
+    "legs": [
+      {
+        "role": "short_call",
+        "option_symbol": "SPXW261123C06035000",
+        "root": "SPXW",
+        "expiration": "2026-11-23",
+        "right": "C",
+        "strike": 6035.0,
+        "ratio": 1,
+        "entry_side": "sell_to_open",
+        "exit_side": "buy_to_close"
+      },
+      {
+        "role": "long_call",
+        "option_symbol": "SPXW261123C06055000",
+        "root": "SPXW",
+        "expiration": "2026-11-23",
+        "right": "C",
+        "strike": 6055.0,
+        "ratio": 1,
+        "entry_side": "buy_to_open",
+        "exit_side": "sell_to_close"
+      },
+      {
+        "role": "short_put",
+        "option_symbol": "SPXW261123P05965000",
+        "root": "SPXW",
+        "expiration": "2026-11-23",
+        "right": "P",
+        "strike": 5965.0,
+        "ratio": 1,
+        "entry_side": "sell_to_open",
+        "exit_side": "buy_to_close"
+      },
+      {
+        "role": "long_put",
+        "option_symbol": "SPXW261123P05945000",
+        "root": "SPXW",
+        "expiration": "2026-11-23",
+        "right": "P",
+        "strike": 5945.0,
         "ratio": 1,
         "entry_side": "buy_to_open",
         "exit_side": "sell_to_close"

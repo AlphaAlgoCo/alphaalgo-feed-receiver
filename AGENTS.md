@@ -23,7 +23,7 @@ If you are an AI coding assistant (Cursor, Claude Code, Codex, Antigravity, etc.
 1. **Preserve the Read-Only Core**: Keep `alphaalgo_receiver/` strictly stdlib-only and free of brokerage SDKs or order-placement code. If a user asks to build their own downstream integration, read `docs/SCHEMA_V3.md` first and respect their explicit instructions and risk controls in their own separate code.
 2. **Zero Third-Party Dependencies**: Do not add external packages to `pyproject.toml` or `alphaalgo_receiver/`. Keep pure Python 3.10+ standard library.
 3. **Never Break Raw-Byte Verification**: Always verify HMAC signatures on exact raw UTF-8 HTTP request bytes before `json.loads`. Never re-serialize JSON before verification.
-4. **Always Inspect `event["instrument"]["legs"]`**: Top-level `event["option_symbol"]` is `null` for `vertical_credit_spread` (2-leg) and `iron_butterfly` (4-leg). Never assume `option_symbol` is a string.
+4. **Always Inspect `event["instrument"]["legs"]`**: Top-level `event["option_symbol"]` is `null` for all multi-leg instruments (`vertical_credit_spread`, `vertical_debit_spread`, `iron_butterfly`, `reverse_iron_butterfly`, `iron_condor`). Never assume `option_symbol` is a string.
 5. **Gate on `record_kind` and `instrument["complete"]`**:
    - Check `event.get("record_kind") == "fill"` to distinguish live broker fills from `settlement_observation` or `non_execution_close`.
    - Check `event.get("instrument", {}).get("complete") is True` before acting on legs.

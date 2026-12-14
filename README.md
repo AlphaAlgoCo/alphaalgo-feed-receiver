@@ -10,10 +10,17 @@ Built with **zero third-party dependencies** (pure Python 3.10+ standard library
 - **Replay protection** (strict ±300s timestamp window)
 - **Simple single-secret setup** (`ALPHAALGO_SIGNING_SECRET="whsec_..."`, plus optional comma-separated secrets or legacy `ALPHAALGO_RECEIVER_KEYS_JSON` for zero-downtime key rotation)
 - **Durable SQLite (WAL) idempotency** — deduplicates retries by `event_id` and rejects mismatched payload collisions with `409 Conflict`
-- **Unified Schema v3 parsing** across all 3 first-class `instrument.kind` types (`single_option`, `vertical_credit_spread`, `iron_butterfly`) with uniform `instrument.legs[]`
+- **Unified Schema v3 parsing** across all 6 first-class `instrument.kind` types (`single_option`, `vertical_credit_spread`, `vertical_debit_spread`, `iron_butterfly`, `reverse_iron_butterfly`, `iron_condor`) with uniform `instrument.legs[]`
 - **Clear extension point (`alphaalgo_receiver/handlers.py`)** — edit `on_verified_event(event)` or attach built-in JSONL / Discord / Telegram read-only sinks, optionally offloaded to a non-blocking `AsyncEventDispatcher` background queue
 
 > **Research & Telemetry Only — No Brokerage Execution:** This repository is strictly a read-only webhook receiver and logging starter kit. It never connects to any brokerage API and never places orders. Subscribers retain sole control over their own infrastructure, trading decisions, and risk.
+
+### Which Official Receiver Should You Pick?
+
+| Repository | Best For | Hosting |
+| :--- | :--- | :--- |
+| **`alphaalgo-feed-receiver`** *(this repo · Python · Self-Hosted)* | Subscribers with a VPS/Docker host or an existing Python quant stack | Local / VPS / Docker / Railway / Render / Fly.io (SQLite WAL) |
+| **[`alphaalgo-feed-cloudflare`](https://github.com/AlphaAlgoCo/alphaalgo-feed-cloudflare)** *(TypeScript · Serverless)* | Subscribers who want a **free public HTTPS 443 endpoint in 2 minutes** with no server to manage | Cloudflare Workers + D1 SQLite (free tier ready) |
 
 ---
 
@@ -74,7 +81,7 @@ python3 -m alphaalgo_receiver \
   --port 9091
 ```
 
-### 3. Send signed mock events (all 3 instrument kinds)
+### 3. Send signed mock events (all 6 instrument kinds)
 
 In a second terminal (with the same `ALPHAALGO_SIGNING_SECRET` exported):
 
@@ -82,11 +89,14 @@ In a second terminal (with the same `ALPHAALGO_SIGNING_SECRET` exported):
 # 1-leg equity option fill (single_option)
 python3 scripts/send_mock_event.py --kind equity_entry
 
-# 2-leg $SPX vertical credit spread fill (vertical_credit_spread, CPS)
+# 2-leg $SPX vertical credit / debit spreads (vertical_credit_spread, vertical_debit_spread)
 python3 scripts/send_mock_event.py --kind spx_spread_entry
+python3 scripts/send_mock_event.py --kind spx_debit_spread_entry
 
-# 4-leg $SPX iron butterfly fill (iron_butterfly, IBF)
+# 4-leg $SPX structures (iron_butterfly, reverse_iron_butterfly, iron_condor)
 python3 scripts/send_mock_event.py --kind spx_ibf_entry
+python3 scripts/send_mock_event.py --kind spx_rev_ibf_entry
+python3 scripts/send_mock_event.py --kind spx_ic_entry
 ```
 
 You should see:
@@ -128,14 +138,17 @@ Every `event` passed to `on_verified_event` has already passed raw-byte HMAC-SHA
 ```python
 def on_verified_event(event: dict[str, Any]) -> None:
     # >>> ADD YOUR OWN READ-ONLY LOGIC HERE <<<
-    inst = event["instrument"]  # single_option | vertical_credit_spread | iron_butterfly
+    # inst["kind"]: single_option | vertical_credit_spread |
+    #   vertical_debit_spread | iron_butterfly |
+    #   reverse_iron_butterfly | iron_condor
+    inst = event["instrument"]
     if event["record_kind"] != "fill" or not inst["complete"]:
         return
     for leg in inst["legs"]:
         print(event["strategy_id"], event["trade_ref"], leg["role"], leg["option_symbol"])
 ```
 
-Note that top-level `event["option_symbol"]` is populated **only** for `single_option` and is `null` for multi-leg instruments (`vertical_credit_spread`, `iron_butterfly`), so iterating `event["instrument"]["legs"]` handles every strategy uniformly without naked single-leg ambiguity.
+Note that top-level `event["option_symbol"]` is populated **only** for `single_option` and is `null` for all 2-leg and 4-leg instruments, so iterating `event["instrument"]["legs"]` handles every strategy uniformly without naked single-leg ambiguity.
 
 You can also compose multiple handlers programmatically with `dispatch_handlers(...)`, wrap slow sinks in `AsyncEventDispatcher(...)`, or enable built-in sinks via CLI:
 

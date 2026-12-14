@@ -61,8 +61,10 @@ def on_verified_event(event: dict[str, Any]) -> None:
       - ``event["option_symbol"]``: OCC string for single_option; None for
         multi-leg instruments (always inspect ``event["instrument"]["legs"]``)
       - ``event["instrument"]``: ``kind`` in ("single_option",
-        "vertical_credit_spread", "iron_butterfly"), ``complete``, and uniform
-        ``legs[]`` with role/option_symbol/root/expiration/right/strike/ratio
+        "vertical_credit_spread", "vertical_debit_spread",
+        "iron_butterfly", "reverse_iron_butterfly", "iron_condor"),
+        ``complete``, and uniform ``legs[]`` with
+        role/option_symbol/root/expiration/right/strike/ratio
       - ``event["fill_time_verified"]`` / ``event["expires_at"]``
       - ``event["requires_position_reconciliation"]``
       - ``event["position_scale_x"]``: relative system base-unit scale

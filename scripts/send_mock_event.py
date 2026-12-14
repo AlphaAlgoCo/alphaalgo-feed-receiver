@@ -43,9 +43,15 @@ SINGLE_EVENT_KINDS = (
     "equity_exit",
     "spx_spread_entry",
     "spx_spread_exit",
+    "spx_debit_spread_entry",
+    "spx_debit_spread_exit",
     "spx_ibf_entry",
     "spx_ibf_exit",
     "spx_ibf_settlement",
+    "spx_rev_ibf_entry",
+    "spx_rev_ibf_exit",
+    "spx_ic_entry",
+    "spx_ic_exit",
     "stale_entry",
     "incomplete_spread",
     "connectivity_test",
@@ -54,7 +60,10 @@ SINGLE_EVENT_KINDS = (
 SCENARIO_NAMES = (
     "equity_lifecycle",
     "spread_lifecycle",
+    "debit_spread_lifecycle",
     "ibf_lifecycle",
+    "rev_ibf_lifecycle",
+    "ic_lifecycle",
     "edge_cases",
     "full_demo",
 )
@@ -244,6 +253,165 @@ def _spx_ibf_instrument(exp: str = "2026-11-23") -> dict[str, Any]:
                 exp,
                 "P",
                 5985.0,
+                "buy_to_open",
+                "sell_to_close",
+            ),
+        ],
+    }
+
+
+def _spx_debit_spread_instrument(exp: str = "2026-11-23") -> dict[str, Any]:
+    return {
+        "descriptor_version": 1,
+        "kind": "vertical_debit_spread",
+        "structure": "PDS",
+        "complete": True,
+        "incomplete_reason": None,
+        "quantity_unit": "spreads",
+        "spread_width_points": 15.0,
+        "contract_multiplier": 100,
+        "entry_price_basis": "positive_net_debit_per_share",
+        "exit_price_basis": "positive_net_credit_per_share",
+        "return_basis": "original_entry_net_debit",
+        "legs": [
+            _leg(
+                "long",
+                "SPXW261123P06000000",
+                "SPXW",
+                exp,
+                "P",
+                6000.0,
+                "buy_to_open",
+                "sell_to_close",
+            ),
+            _leg(
+                "short",
+                "SPXW261123P05985000",
+                "SPXW",
+                exp,
+                "P",
+                5985.0,
+                "sell_to_open",
+                "buy_to_close",
+            ),
+        ],
+    }
+
+
+def _spx_rev_ibf_instrument(exp: str = "2026-11-23") -> dict[str, Any]:
+    return {
+        "descriptor_version": 1,
+        "kind": "reverse_iron_butterfly",
+        "structure": "REV_IBF",
+        "complete": True,
+        "incomplete_reason": None,
+        "quantity_unit": "spreads",
+        "center_strike": 6000.0,
+        "spread_width_points": 15.0,
+        "contract_multiplier": 100,
+        "entry_price_basis": "positive_net_debit_per_share",
+        "exit_price_basis": "positive_net_credit_per_share",
+        "return_basis": "original_entry_net_debit",
+        "legs": [
+            _leg(
+                "long_call",
+                "SPXW261123C06000000",
+                "SPXW",
+                exp,
+                "C",
+                6000.0,
+                "buy_to_open",
+                "sell_to_close",
+            ),
+            _leg(
+                "short_call",
+                "SPXW261123C06015000",
+                "SPXW",
+                exp,
+                "C",
+                6015.0,
+                "sell_to_open",
+                "buy_to_close",
+            ),
+            _leg(
+                "long_put",
+                "SPXW261123P06000000",
+                "SPXW",
+                exp,
+                "P",
+                6000.0,
+                "buy_to_open",
+                "sell_to_close",
+            ),
+            _leg(
+                "short_put",
+                "SPXW261123P05985000",
+                "SPXW",
+                exp,
+                "P",
+                5985.0,
+                "sell_to_open",
+                "buy_to_close",
+            ),
+        ],
+    }
+
+
+def _spx_ic_instrument(exp: str = "2026-11-23") -> dict[str, Any]:
+    return {
+        "descriptor_version": 1,
+        "kind": "iron_condor",
+        "structure": "IC",
+        "complete": True,
+        "incomplete_reason": None,
+        "quantity_unit": "spreads",
+        "spread_width_points": 20.0,
+        "short_call_strike": 6035.0,
+        "long_call_strike": 6055.0,
+        "short_put_strike": 5965.0,
+        "long_put_strike": 5945.0,
+        "contract_multiplier": 100,
+        "entry_price_basis": "positive_net_credit_per_share",
+        "exit_price_basis": "positive_net_debit_per_share",
+        "return_basis": "original_entry_net_credit",
+        "legs": [
+            _leg(
+                "short_call",
+                "SPXW261123C06035000",
+                "SPXW",
+                exp,
+                "C",
+                6035.0,
+                "sell_to_open",
+                "buy_to_close",
+            ),
+            _leg(
+                "long_call",
+                "SPXW261123C06055000",
+                "SPXW",
+                exp,
+                "C",
+                6055.0,
+                "buy_to_open",
+                "sell_to_close",
+            ),
+            _leg(
+                "short_put",
+                "SPXW261123P05965000",
+                "SPXW",
+                exp,
+                "P",
+                5965.0,
+                "sell_to_open",
+                "buy_to_close",
+            ),
+            _leg(
+                "long_put",
+                "SPXW261123P05945000",
+                "SPXW",
+                exp,
+                "P",
+                5945.0,
                 "buy_to_open",
                 "sell_to_close",
             ),
@@ -547,6 +715,123 @@ def build_mock_event(
             settlement_underlying_price=6004.0,
         )
 
+    if kind == "spx_debit_spread_entry":
+        return _base_envelope(
+            source_id=f"mock-pds-entry-{suffix}",
+            trade_ref=f"DEMO-PDS-{suffix}",
+            strategy_id="S680",
+            sub_strategy="PDS",
+            ticker="SPX",
+            option_symbol=None,
+            scale_x=1.0,
+            qty=1,
+            entry_price=4.50,
+            now=now,
+            instrument=_spx_debit_spread_instrument(),
+            event_kind="entry",
+            trade_revision=1,
+        )
+
+    if kind == "spx_debit_spread_exit":
+        return _base_envelope(
+            source_id=f"mock-pds-exit-{suffix}",
+            trade_ref=f"DEMO-PDS-{suffix}",
+            strategy_id="S680",
+            sub_strategy="PDS",
+            ticker="SPX",
+            option_symbol=None,
+            scale_x=1.0,
+            qty=1,
+            entry_price=4.50,
+            now=now,
+            instrument=_spx_debit_spread_instrument(),
+            event_kind="exit",
+            trade_revision=2,
+            exit_fill_quantity=1,
+            cumulative_exit_quantity=1,
+            exit_fill_price=7.20,
+            cumulative_pnl_dollars=270.0,
+            cumulative_return_pct=60.0,
+        )
+
+    if kind == "spx_rev_ibf_entry":
+        return _base_envelope(
+            source_id=f"mock-revibf-entry-{suffix}",
+            trade_ref=f"DEMO-REVIBF-{suffix}",
+            strategy_id="S680",
+            sub_strategy="REV_IBF",
+            ticker="SPX",
+            option_symbol=None,
+            scale_x=1.0,
+            qty=1,
+            entry_price=8.20,
+            now=now,
+            instrument=_spx_rev_ibf_instrument(),
+            event_kind="entry",
+            trade_revision=1,
+        )
+
+    if kind == "spx_rev_ibf_exit":
+        return _base_envelope(
+            source_id=f"mock-revibf-exit-{suffix}",
+            trade_ref=f"DEMO-REVIBF-{suffix}",
+            strategy_id="S680",
+            sub_strategy="REV_IBF",
+            ticker="SPX",
+            option_symbol=None,
+            scale_x=1.0,
+            qty=1,
+            entry_price=8.20,
+            now=now,
+            instrument=_spx_rev_ibf_instrument(),
+            event_kind="exit",
+            trade_revision=2,
+            exit_fill_quantity=1,
+            cumulative_exit_quantity=1,
+            exit_fill_price=11.40,
+            cumulative_pnl_dollars=320.0,
+            cumulative_return_pct=39.02,
+        )
+
+    if kind == "spx_ic_entry":
+        return _base_envelope(
+            source_id=f"mock-ic-entry-{suffix}",
+            trade_ref=f"DEMO-IC-{suffix}",
+            strategy_id="S695",
+            sub_strategy="IC",
+            ticker="SPX",
+            option_symbol=None,
+            scale_x=1.0,
+            qty=1,
+            entry_price=3.80,
+            now=now,
+            instrument=_spx_ic_instrument(),
+            event_kind="entry",
+            trade_revision=1,
+        )
+
+    if kind == "spx_ic_exit":
+        return _base_envelope(
+            source_id=f"mock-ic-exit-{suffix}",
+            trade_ref=f"DEMO-IC-{suffix}",
+            strategy_id="S695",
+            sub_strategy="IC",
+            ticker="SPX",
+            option_symbol=None,
+            scale_x=1.0,
+            qty=1,
+            entry_price=3.80,
+            now=now,
+            instrument=_spx_ic_instrument(),
+            event_kind="exit",
+            trade_revision=2,
+            exit_fill_quantity=1,
+            cumulative_exit_quantity=1,
+            exit_fill_price=1.10,
+            cumulative_pnl_dollars=270.0,
+            cumulative_return_pct=71.05,
+        )
+
     if kind == "stale_entry":
         return _base_envelope(
             source_id=f"mock-stale-{suffix}",
@@ -676,6 +961,18 @@ def build_scenario(
             ),
         ]
 
+    if name == "debit_spread_lifecycle":
+        return [
+            ReplayStep(
+                "2-leg S680 SPX PDS entry (rev 1)",
+                build_mock_event("spx_debit_spread_entry", now, tag=run_tag),
+            ),
+            ReplayStep(
+                "2-leg S680 SPX PDS exit (rev 2, closed +60.0%)",
+                build_mock_event("spx_debit_spread_exit", now, tag=run_tag),
+            ),
+        ]
+
     if name == "ibf_lifecycle":
         return [
             ReplayStep(
@@ -685,6 +982,30 @@ def build_scenario(
             ReplayStep(
                 "4-leg S662 settlement_observation exit (rev 2)",
                 build_mock_event("spx_ibf_settlement", now, tag=run_tag),
+            ),
+        ]
+
+    if name == "rev_ibf_lifecycle":
+        return [
+            ReplayStep(
+                "4-leg S680 SPX REV_IBF entry (rev 1)",
+                build_mock_event("spx_rev_ibf_entry", now, tag=run_tag),
+            ),
+            ReplayStep(
+                "4-leg S680 SPX REV_IBF exit (rev 2, closed +39.0%)",
+                build_mock_event("spx_rev_ibf_exit", now, tag=run_tag),
+            ),
+        ]
+
+    if name == "ic_lifecycle":
+        return [
+            ReplayStep(
+                "4-leg S695 SPX IC entry (rev 1)",
+                build_mock_event("spx_ic_entry", now, tag=run_tag),
+            ),
+            ReplayStep(
+                "4-leg S695 SPX IC exit (rev 2, closed +71.1%)",
+                build_mock_event("spx_ic_exit", now, tag=run_tag),
             ),
         ]
 
@@ -739,7 +1060,10 @@ def build_scenario(
         for sub in (
             "equity_lifecycle",
             "spread_lifecycle",
+            "debit_spread_lifecycle",
             "ibf_lifecycle",
+            "rev_ibf_lifecycle",
+            "ic_lifecycle",
             "edge_cases",
         ):
             steps.extend(build_scenario(sub, now, tag=run_tag))
