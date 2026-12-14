@@ -27,11 +27,13 @@ from __future__ import annotations
 import argparse
 import csv
 from dataclasses import asdict, dataclass
+from datetime import date
 import json
 import logging
 import math
 import os
 from pathlib import Path
+import re
 import sqlite3
 import sys
 import threading
@@ -67,6 +69,115 @@ def _non_neg_int(value: Any) -> int | None:
     return None
 
 
+_OCC_RE = re.compile(
+    r"^([A-Z0-9]{1,6})(\d{2})(\d{2})(\d{2})([CP])(\d{8})$"
+)
+_EXPECTED_LEG_ROLES: dict[str, tuple[str, ...]] = {
+    "single_option": ("single",),
+    "vertical_credit_spread": ("short", "long"),
+    "vertical_debit_spread": ("long", "short"),
+    "iron_butterfly": ("short_call", "long_call", "short_put", "long_put"),
+    "reverse_iron_butterfly": (
+        "long_call",
+        "short_call",
+        "long_put",
+        "short_put",
+    ),
+    "iron_condor": ("short_call", "long_call", "short_put", "long_put"),
+}
+
+
+def parse_occ_symbol(symbol: Any) -> dict[str, Any] | None:
+    """Parse a standard 21-char OCC symbol, returning None if invalid."""
+    if not isinstance(symbol, str):
+        return None
+    compact = re.sub(r"\s+", "", symbol.strip()).upper()
+    match = _OCC_RE.fullmatch(compact)
+    if not match:
+        return None
+    root, yy, mm, dd, right, strike_raw = match.groups()
+    try:
+        exp = date(2000 + int(yy), int(mm), int(dd)).isoformat()
+    except ValueError:
+        return None
+    strike = int(strike_raw) / 1000.0
+    if strike <= 0:
+        return None
+    return {
+        "raw": compact,
+        "root": root,
+        "expiration": exp,
+        "right": right,
+        "strike": strike,
+    }
+
+
+def validate_instrument_legs(
+    inst: Mapping[str, Any], top_option_symbol: Any
+) -> tuple[bool, list[str]]:
+    """Validate OCC leg symbols and role counts across all 6 v3 kinds."""
+    errors: list[str] = []
+    kind = str(inst.get("kind") or "")
+    expected_roles = _EXPECTED_LEG_ROLES.get(kind)
+    legs_raw = inst.get("legs")
+    legs = legs_raw if isinstance(legs_raw, list) else []
+    complete = bool(inst.get("complete", False))
+
+    if expected_roles is None:
+        errors.append(f"unknown_instrument_kind:{kind}")
+    elif complete:
+        if len(legs) != len(expected_roles):
+            errors.append(
+                f"leg_count_mismatch:expected_{len(expected_roles)}"
+                f"_got_{len(legs)}"
+            )
+        seen = {
+            str(leg.get("role") or "")
+            for leg in legs
+            if isinstance(leg, Mapping)
+        }
+        for role in expected_roles:
+            if role not in seen:
+                errors.append(f"missing_leg_role:{role}")
+
+    if kind != "single_option" and top_option_symbol is not None:
+        errors.append("multileg_top_level_option_symbol_must_be_null")
+
+    parsed_legs: list[dict[str, Any]] = []
+    for idx, leg in enumerate(legs):
+        if not isinstance(leg, Mapping):
+            errors.append(f"leg_{idx}_not_mapping")
+            continue
+        parsed = parse_occ_symbol(leg.get("option_symbol"))
+        if parsed is None:
+            errors.append(f"leg_{idx}_invalid_occ")
+            continue
+        parsed_legs.append(parsed)
+        root = str(leg.get("root") or "").upper()
+        if root and root != parsed["root"]:
+            errors.append(f"leg_{idx}_root_mismatch")
+        exp = str(leg.get("expiration") or "")
+        if exp and exp != parsed["expiration"]:
+            errors.append(f"leg_{idx}_expiration_mismatch")
+        right = str(leg.get("right") or "").upper()
+        if right and right != parsed["right"]:
+            errors.append(f"leg_{idx}_right_mismatch")
+        strike = _finite(leg.get("strike"))
+        if strike is None or abs(strike - parsed["strike"]) > 1e-6:
+            errors.append(f"leg_{idx}_strike_mismatch")
+
+    if (
+        kind == "single_option"
+        and complete
+        and len(parsed_legs) == 1
+        and top_option_symbol != parsed_legs[0]["raw"]
+    ):
+        errors.append("single_option_top_symbol_mismatch")
+
+    valid = (not errors) and (bool(parsed_legs) if complete else True)
+    return valid, errors
+
+
 @dataclass
 class TradePosition:
     """Latest aggregated state for a single ``trade_ref``."""
@@ -79,6 +190,7 @@ class TradePosition:
     instrument_kind: str
     leg_count: int
     instrument_complete: bool
+    occ_legs_valid: bool
     status: str  # "OPEN" | "CLOSED"
     last_revision: int
     last_event_kind: str
@@ -87,6 +199,7 @@ class TradePosition:
     entry_quantity: int
     cumulative_exit_quantity: int
     remaining_quantity: int
+    quantity_conserved: bool
     entry_price: float | None
     last_exit_price: float | None
     cumulative_pnl_dollars: float | None
@@ -125,6 +238,8 @@ class PaperLedger:
         self.non_fill_count = 0
         self.incomplete_instrument_count = 0
         self.expired_entry_count = 0
+        self.occ_mismatch_count = 0
+        self.qty_mismatch_count = 0
         self._latencies_ms: list[float] = []
 
     def apply_event(
@@ -166,6 +281,9 @@ class PaperLedger:
         legs = inst_map.get("legs")
         leg_count = len(legs) if isinstance(legs, list) else 0
         complete = bool(inst_map.get("complete", False))
+        occ_valid, occ_errors = validate_instrument_legs(
+            inst_map, event.get("option_symbol")
+        )
 
         observed_ts = _finite(event.get("observed_timestamp"))
         latency_ms: float | None = None
@@ -193,16 +311,26 @@ class PaperLedger:
                     ),
                 )
 
-            entry_qty = _non_neg_int(event.get("entry_quantity"))
-            cum_exit = _non_neg_int(event.get("cumulative_exit_quantity"))
-            remaining = _non_neg_int(event.get("remaining_quantity"))
+            raw_entry_qty = _non_neg_int(event.get("entry_quantity"))
+            raw_cum_exit = _non_neg_int(event.get("cumulative_exit_quantity"))
+            raw_remaining = _non_neg_int(event.get("remaining_quantity"))
 
-            if entry_qty is None:
-                entry_qty = prior.entry_quantity if prior else 0
-            if cum_exit is None:
-                cum_exit = prior.cumulative_exit_quantity if prior else 0
-            if remaining is None:
-                remaining = max(0, entry_qty - cum_exit)
+            entry_qty = (
+                raw_entry_qty
+                if raw_entry_qty is not None
+                else (prior.entry_quantity if prior else 0)
+            )
+            cum_exit = (
+                raw_cum_exit
+                if raw_cum_exit is not None
+                else (prior.cumulative_exit_quantity if prior else 0)
+            )
+            remaining = (
+                raw_remaining
+                if raw_remaining is not None
+                else max(0, entry_qty - cum_exit)
+            )
+            qty_conserved = remaining + cum_exit == entry_qty
 
             is_closed = event_kind == "exit" or (
                 entry_qty > 0 and remaining == 0
@@ -241,6 +369,7 @@ class PaperLedger:
                 instrument_kind=inst_kind,
                 leg_count=leg_count,
                 instrument_complete=complete,
+                occ_legs_valid=occ_valid,
                 status=status,
                 last_revision=revision,
                 last_event_kind=event_kind,
@@ -249,6 +378,7 @@ class PaperLedger:
                 entry_quantity=entry_qty,
                 cumulative_exit_quantity=cum_exit,
                 remaining_quantity=remaining,
+                quantity_conserved=qty_conserved,
                 entry_price=entry_px,
                 last_exit_price=exit_px,
                 cumulative_pnl_dollars=pnl_usd,
@@ -269,6 +399,10 @@ class PaperLedger:
                 self.incomplete_instrument_count += 1
             if expired:
                 self.expired_entry_count += 1
+            if not occ_valid:
+                self.occ_mismatch_count += 1
+            if not qty_conserved:
+                self.qty_mismatch_count += 1
             if latency_ms is not None:
                 self._latencies_ms.append(latency_ms)
 
@@ -278,6 +412,10 @@ class PaperLedger:
             if not complete:
                 reason = inst_map.get("incomplete_reason") or "unknown"
                 notes.append(f"incomplete_instrument={reason}")
+            if not occ_valid:
+                notes.append(f"occ_mismatch={';'.join(occ_errors)}")
+            if not qty_conserved:
+                notes.append("quantity_conservation_mismatch")
             if expired:
                 notes.append("expired_at_receipt")
             return ApplyResult(
@@ -309,6 +447,8 @@ class PaperLedger:
                     self.incomplete_instrument_count
                 ),
                 "expired_entry_events": self.expired_entry_count,
+                "occ_mismatch_events": self.occ_mismatch_count,
+                "qty_mismatch_events": self.qty_mismatch_count,
             }
         open_pos = [p for p in all_pos if p.status == "OPEN"]
         closed_pos = [p for p in all_pos if p.status == "CLOSED"]
@@ -373,6 +513,10 @@ class PaperLedger:
                 flags.append(pos.record_kind)
             if not pos.instrument_complete:
                 flags.append("INCOMPLETE")
+            if not pos.occ_legs_valid:
+                flags.append("OCC_MISMATCH")
+            if not pos.quantity_conserved:
+                flags.append("QTY_MISMATCH")
             if pos.expired_at_receipt:
                 flags.append("EXPIRED")
             if pos.requires_reconciliation:

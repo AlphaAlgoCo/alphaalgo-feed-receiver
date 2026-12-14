@@ -19,6 +19,8 @@ from examples.paper_ledger import (
     PaperLedger,
     load_from_jsonl,
     load_from_sqlite,
+    parse_occ_symbol,
+    validate_instrument_legs,
 )
 from scripts.send_mock_event import (
     SCENARIO_NAMES,
@@ -258,6 +260,38 @@ class TestMockReplayAndPaperLedger(unittest.TestCase):
             self.assertEqual(len(ledger.positions()), 6)
         finally:
             rec.close()
+
+    def test_occ_validation_and_quantity_conservation(self) -> None:
+        parsed = parse_occ_symbol("SPXW261123P06000000")
+        self.assertIsNotNone(parsed)
+        assert parsed is not None
+        self.assertEqual(parsed["root"], "SPXW")
+        self.assertEqual(parsed["strike"], 6000.0)
+        self.assertIsNone(parse_occ_symbol("SPXW260230P06000000"))
+
+        ev = build_mock_event("spx_ic_entry", self.now, tag="occ")
+        ok, errs = validate_instrument_legs(
+            ev["instrument"], ev["option_symbol"]
+        )
+        self.assertTrue(ok, msg=str(errs))
+
+        bad_occ = build_mock_event("spx_ic_entry", self.now, tag="badocc")
+        bad_occ["instrument"]["legs"][0]["strike"] = 9999.0
+        bad_qty = build_mock_event("equity_entry", self.now, tag="badqty")
+        bad_qty["remaining_quantity"] = 99
+
+        ledger = PaperLedger(clock=lambda: self.now)
+        ledger.apply_event(bad_occ, received_at=self.now)
+        ledger.apply_event(bad_qty, received_at=self.now)
+        by_ref = {p.trade_ref: p for p in ledger.positions()}
+        self.assertFalse(by_ref["DEMO-IC-badocc"].occ_legs_valid)
+        self.assertFalse(by_ref["DEMO-EQ-badqty"].quantity_conserved)
+        stats = ledger.summary()
+        self.assertEqual(stats["occ_mismatch_events"], 1)
+        self.assertEqual(stats["qty_mismatch_events"], 1)
+        table = ledger.render_table()
+        self.assertIn("OCC_MISMATCH", table)
+        self.assertIn("QTY_MISMATCH", table)
 
 
 if __name__ == "__main__":
